@@ -78,6 +78,9 @@
     mode: "0644"
   register: wetty_systemd_service_result
 
+- name: Determine whether Wetty container is stale
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/util/determine_container_staleness.yml"
+
 - name: Determine whether Wetty needs a restart
   ansible.builtin.set_fact:
     wetty_restart_necessary: >-
@@ -88,4 +91,5 @@
         or wetty_network_creation_result_ansible_module.changed | default(false)
         or wetty_network_creation_result_command.changed | default(false)
         or wetty_systemd_service_result.changed | default(false)
+        or wetty_container_stale | bool
       }}
