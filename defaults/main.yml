@@ -34,6 +34,12 @@ wetty_container_image_registry_prefix: "{{ wetty_container_image_registry_prefix
 wetty_container_image_registry_prefix_upstream: "{{ wetty_container_image_registry_prefix_upstream_default }}"
 wetty_container_image_registry_prefix_upstream_default: ghcr.io/
 
+wetty_container_image_self_build: false
+wetty_container_image_self_build_name: "wetty/wetty:{{ wetty_container_image_self_build_repo_version }}"
+wetty_container_image_self_build_repo: "https://github.com/butlerx/wetty.git"
+wetty_container_image_self_build_repo_version: "{{ 'v' + wetty_version if wetty_version != 'latest' else 'main' }}"
+wetty_container_image_self_build_src_files_path: "{{ wetty_base_path }}/docker-src"
+
 # The base container network. It will be auto-created by this role if it doesn't exist already.
 wetty_container_network: "{{ wetty_identifier }}"
 
