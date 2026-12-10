@@ -18,6 +18,8 @@ wetty_base_path: "/{{ wetty_identifier }}"
 # renovate: datasource=docker depName=ghcr.io/butlerx/wetty versioning=semver
 wetty_version: 3.0.0
 
+wetty_architecture: amd64
+
 wetty_uid: ""
 wetty_gid: ""
 

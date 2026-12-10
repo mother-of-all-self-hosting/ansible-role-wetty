@@ -27,6 +27,12 @@
     - wetty_gid
     - wetty_environment_variables_ssh_host
 
+- name: Fail if Wetty architecture is not supported
+  ansible.builtin.fail:
+    msg: >-
+      Your configuration specifies a CPU architecture (`{{ wetty_architecture }}`) which is not currently supported.
+  when: "wetty_architecture not in ['amd64', 'arm32', 'arm64']"
+
 - name: Run if Traefik is enabled
   when: wetty_container_labels_traefik_enabled | bool
   block:
