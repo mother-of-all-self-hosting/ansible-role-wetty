@@ -226,6 +226,9 @@ wetty_container_cleanup_command: |
   echo "Failed to remove stale container {{ wetty_identifier }} after {{ wetty_container_cleanup_timeout_seconds }} attempts" >&2;
   exit 1
 
+# Specify the timezone
+wetty_environment_variables_tz: UTC
+
 wetty_environment_variables_ssh_host: ""
 
 wetty_environment_variables_ssh_port: 22
