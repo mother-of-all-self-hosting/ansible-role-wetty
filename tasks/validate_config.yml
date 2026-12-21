@@ -16,6 +16,8 @@
     - { "old": "wetty_ssh_host", "new": "wetty_environment_variables_ssh_host" }
     - { "old": "wetty_ssh_port", "new": "wetty_environment_variables_ssh_port" }
     - { "old": "wetty_container_image_force_pull", "new": "<removed> (the new community.docker.docker_image_pull module handles this natively)" }
+    - { "old": "wetty_http_header_xss_protection", "new": "<removed> (deprecated; use wetty_http_header_content_security_policy instead)" }
+    - { "old": "wetty_floc_optout_enabled", "new": "<removed> (FLoC opt-out setting is obsolete)" }
 
 - name: Fail if required Wetty settings not defined
   ansible.builtin.fail:
