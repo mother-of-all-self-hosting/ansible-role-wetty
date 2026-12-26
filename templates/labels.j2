@@ -22,7 +22,7 @@ traefik.http.middlewares.{{ wetty_identifier }}-basic-auth.basicauth.users={{ we
 
 {#
 Wetty is told its own path prefix through `BASE` (see `../templates/env.j2`)
-and serves everything - the page, the assets and the Socket.IO endpoint -
+and serves everything - the page, the assets and the WebSocket endpoint -
 underneath it. It must therefore receive the request path as sent.
 
 Neither of the two middlewares that usually accompany a path prefix in this

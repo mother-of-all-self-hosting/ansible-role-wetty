@@ -16,12 +16,14 @@ wetty_identifier: wetty
 wetty_base_path: "/{{ wetty_identifier }}"
 
 # renovate: datasource=docker depName=ghcr.io/butlerx/wetty versioning=semver
-wetty_version: 3.0.0
+wetty_version: 5.1.1
 
 wetty_architecture: amd64
 
 wetty_uid: ""
 wetty_gid: ""
+
+wetty_scheme: https
 
 # The hostname at which Wetty is served.
 wetty_hostname: ""
@@ -212,6 +214,10 @@ wetty_environment_variables_tz: UTC
 wetty_environment_variables_ssh_host: ""
 
 wetty_environment_variables_ssh_port: 22
+
+# Comma-separated list of the browser origins which are allowed to open a terminal.
+# See: https://github.com/butlerx/wetty/blob/main/docs/flags.md
+wetty_environment_variables_allowed_origins: "{{ wetty_scheme }}://{{ wetty_hostname }}"
 
 # Additional environment variables.
 wetty_environment_variables_additional_variables: ""

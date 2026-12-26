@@ -15,7 +15,11 @@
     # Traefik routes on the hostname as well as the path, so this has to be
     # reached by name rather than by address.
     wetty_molecule_traefik_url: "http://{{ wetty_hostname }}:{{ wetty_molecule_traefik_host_bind_port }}{{ wetty_path_prefix }}"
+    # What the role's defaults allow. A stock Wetty allows only its own port on
+    # the local machine.
+    wetty_molecule_origin: "https://{{ wetty_hostname }}"
     wetty_molecule_stock_base: "http://127.0.0.1:{{ wetty_molecule_stock_host_bind_port }}"
+    wetty_molecule_stock_origin: http://localhost:3000
 
     wetty_verify_units:
       - wetty.service
@@ -77,9 +81,9 @@
         # ------------------------------------------------------------------
         # Negative controls.
         #
-        # Wetty is an Express app, a Socket.IO connection and an SSH client. The
-        # Express half answers happily with nothing configured at all, so before
-        # asserting anything about the instance the role installed, the scenario
+        # Wetty is a web server, a WebSocket and an SSH client. The web server
+        # answers happily with nothing configured at all, so before asserting
+        # anything about the instance the role installed, the scenario
         # establishes what a Wetty that was never configured looks like. Every
         # assertion further down is chosen to be one this stock instance fails.
         # ------------------------------------------------------------------
@@ -150,6 +154,7 @@
             cmd: >-
               files/wetty-terminal-probe.py
               --url {{ (wetty_molecule_stock_base ~ "/") | quote }}
+              --origin {{ wetty_molecule_stock_origin | quote }}
               --user {{ wetty_molecule_ssh_username | quote }}
               --password {{ wetty_molecule_ssh_password | quote }}
               --command 'id -un'
@@ -162,14 +167,17 @@
 
         - name: Assert the stock Wetty's terminal cannot be logged in to
           ansible.builtin.assert:
-            that: wetty_molecule_stock_probe.rc != 0
+            that:
+              - wetty_molecule_stock_probe.rc != 0
+              - "'Login incorrect' in wetty_molecule_stock_probe.stderr"
             fail_msg: >-
-              The terminal probe reached a shell on a Wetty that was never
-              configured. Either the probe is not proving what it claims, or this
-              image now offers an unauthenticated shell.
+              The terminal probe was not turned away at the login prompt of a
+              Wetty that was never configured. Either the probe is not proving
+              what it claims, or this image now offers an unauthenticated shell.
+              {{ wetty_molecule_stock_probe.stderr }}
             success_msg: >-
-              The terminal probe cannot reach a shell on an unconfigured Wetty,
-              so reaching one on the role's instance means something.
+              The terminal probe cannot log in to an unconfigured Wetty, so
+              reaching a shell on the role's instance means something.
 
         - name: Remove the stock Wetty
           ansible.builtin.command:
@@ -263,11 +271,11 @@
         # ------------------------------------------------------------------
         # The whole chain, end to end.
         #
-        # A browser reaches a shell through Wetty over a Socket.IO WebSocket, and
-        # that connection is where the SSH half of Wetty lives. The probe opens
-        # that WebSocket, answers Wetty's own username prompt, answers the SSH
-        # daemon's password prompt, runs a command and reads its output back. It
-        # passes only if the web layer, the WebSocket and the SSH leg all work,
+        # A browser reaches a shell through Wetty over a WebSocket, and that
+        # connection is where the SSH half of Wetty lives. The probe opens that
+        # WebSocket from the origin the role allows, answers Wetty's own username
+        # prompt, answers the SSH daemon's password prompt, runs a command and
+        # reads its output back. It passes only if the web layer, the WebSocket and the SSH leg all work,
         # and only if SSHHOST and SSHPORT both arrived - nothing listens on the
         # port Wetty would have fallen back to.
         # ------------------------------------------------------------------
@@ -277,6 +285,7 @@
             cmd: >-
               files/wetty-terminal-probe.py
               --url {{ wetty_molecule_url | quote }}
+              --origin {{ wetty_molecule_origin | quote }}
               --user {{ wetty_molecule_ssh_username | quote }}
               --password {{ wetty_molecule_ssh_password | quote }}
               --command 'id -un; hostname'
@@ -290,7 +299,9 @@
         - name: Assert the terminal reached the configured SSH host
           ansible.builtin.assert:
             that: wetty_molecule_probe.rc == 0
-            fail_msg: "The terminal probe did not reach a shell on {{ wetty_molecule_sshd_identifier }}"
+            fail_msg: >-
+              The terminal probe did not reach a shell on {{ wetty_molecule_sshd_identifier }}.
+              {{ wetty_molecule_probe.stderr }}
             success_msg: >-
               A command ran on {{ wetty_molecule_sshd_identifier }} through
               Wetty's terminal and its output came back.
@@ -345,13 +356,14 @@
               both the page and its assets come back.
 
         # The terminal again, this time through the reverse proxy - which is where
-        # the WebSocket upgrade and the Socket.IO path under the prefix have to
-        # survive as well as the page does.
+        # the WebSocket upgrade and its path under the prefix have to survive as
+        # well as the page does.
         - name: Run a command through Wetty's terminal via Traefik
           ansible.builtin.script:
             cmd: >-
               files/wetty-terminal-probe.py
               --url {{ wetty_molecule_traefik_url | quote }}
+              --origin {{ wetty_molecule_origin | quote }}
               --user {{ wetty_molecule_ssh_username | quote }}
               --password {{ wetty_molecule_ssh_password | quote }}
               --command 'id -un; hostname'
@@ -369,6 +381,7 @@
               A command could not be run through Wetty's terminal via Traefik,
               even though it works on the published port - so the WebSocket does
               not survive the reverse proxy the role's labels describe.
+              {{ wetty_molecule_traefik_probe.stderr }}
             success_msg: >-
               A command ran on {{ wetty_molecule_sshd_identifier }} through
               Wetty's terminal via Traefik.

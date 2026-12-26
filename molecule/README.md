@@ -49,11 +49,11 @@ Currently these testing scenarios are available:
 
 Tests a standard Wetty installation against a real SSH daemon — a container of its own on Wetty's container network, with a real account and a real password, listening on a port that is *not* the one Wetty would fall back to by itself.
 
-Wetty is three things stitched together: a web page, a Socket.IO connection and an SSH client. Only the first of those answers an HTTP request, and it answers just as cheerfully with no configuration at all — so the scenario begins by establishing what that is worth. It starts a second, completely unconfigured Wetty from the same image and shows that it:
+Wetty is three things stitched together: a web page, a WebSocket and an SSH client. Only the first of those answers an HTTP request, and it answers just as cheerfully with no configuration at all — so the scenario begins by establishing what that is worth. It starts a second, completely unconfigured Wetty from the same image and shows that it:
 
 - serves its own landing page with a `200`, which is why "Wetty answered" proves nothing on its own
 - `404`s on the path prefix the role configures, which is why asking for that path *does* prove something
-- cannot be logged in to through the same end-to-end probe used below, which is what makes reaching a shell on the role's instance meaningful
+- turns away a login through the same end-to-end probe used below, which is what makes reaching a shell on the role's instance meaningful
 
 Only then does it look at the instance the role installed, and check that:
 
@@ -62,7 +62,7 @@ Only then does it look at the instance the role installed, and check that:
 - the running container is the version `wetty_version` pins, cross-checked against the image reference, the OCI version label and the `package.json` inside the running process
 - a command typed into Wetty's terminal runs on the SSH daemon and its output comes back
 
-That last one is the point of the scenario. [`files/wetty-terminal-probe.py`](default/files/wetty-terminal-probe.py) speaks the browser's half of the protocol using nothing but the Python standard library: it opens the Socket.IO WebSocket, answers Wetty's own username prompt, answers the SSH daemon's password prompt, runs a command and reads the output back. It passes only if the web layer, the WebSocket and the SSH leg all work — and only if both `SSHHOST` and `SSHPORT` arrived, because nothing is listening on the port Wetty defaults to.
+That last one is the point of the scenario. [`files/wetty-terminal-probe.py`](default/files/wetty-terminal-probe.py) speaks the browser's half of the protocol using nothing but the Python standard library: it opens the WebSocket from the origin the role allows by default, answers Wetty's own username prompt, answers the SSH daemon's password prompt, runs a command and reads the output back. It passes only if the web layer, the WebSocket and the SSH leg all work — and only if `ALLOWEDORIGINS`, `SSHHOST` and `SSHPORT` all arrived, because Wetty refuses that origin on its own and nothing is listening on the port it defaults to.
 
 Then all of it again through a real Traefik, configured by nothing but the container labels the role attaches. How a reverse proxy has to forward a path prefix is a property of the application behind it, and nothing about a rendered label file says which way round it is — an app that is told its own prefix, as Wetty is through `BASE`, must receive the path unchanged, while one that is not needs the prefix stripped. Getting that wrong is invisible everywhere except in a browser, where the whole service answers 404. So the scenario asks Traefik for the page, for one of Wetty's assets, and for a terminal session, and expects all three.
 

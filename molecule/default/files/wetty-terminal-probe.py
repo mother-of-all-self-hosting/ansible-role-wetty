@@ -5,8 +5,8 @@
 
 """Drives a Wetty instance the way a browser does and runs a command over it.
 
-Wetty is a web page, a Socket.IO connection and an SSH client stitched
-together. Asking it for its landing page proves only that Express is running:
+Wetty is a web page, a WebSocket and an SSH client stitched together. Asking
+it for its landing page proves only that its web server is running:
 the stock image serves that same page with no configuration at all, with no
 SSH target and no way to reach one. The only thing that proves the whole chain
 is to speak to it the way the browser does - open the WebSocket, let Wetty
@@ -17,7 +17,8 @@ Only the Python standard library is used, so that the Molecule scenario does
 not have to install a WebSocket library into the test container.
 
 Usage:
-    wetty-terminal-probe.py --url http://host:3000/wetty --password secret \
+    wetty-terminal-probe.py --url http://host:3000/wetty \
+        --origin https://wetty.example.com --password secret \
         --command 'id -un' --expect mashtest [--user someone]
 
 Exits 0 when the expected text came back out of the terminal, 1 otherwise, and
@@ -35,16 +36,12 @@ import sys
 import time
 import urllib.parse
 
-# Engine.IO packet types (the first character of a WebSocket text frame).
-ENGINEIO_OPEN = "0"
-ENGINEIO_PING = "2"
-ENGINEIO_PONG = "3"
-ENGINEIO_MESSAGE = "4"
-
-# Socket.IO packet types (the character after ENGINEIO_MESSAGE).
-SOCKETIO_CONNECT = "0"
-SOCKETIO_CONNECT_ERROR = "4"
-SOCKETIO_EVENT = "2"
+# WebSocket frame opcodes.
+OPCODE_TEXT = 0x1
+OPCODE_BINARY = 0x2
+OPCODE_CLOSE = 0x8
+OPCODE_PING = 0x9
+OPCODE_PONG = 0xA
 
 # Terminal output arrives with colour codes and cursor movement in it, which
 # would otherwise defeat a plain substring search for the expected text.
@@ -56,25 +53,24 @@ class ProbeError(Exception):
 
 
 class WebSocketClient:
-    """The client half of RFC 6455, in as much detail as Socket.IO needs.
+    """The client half of RFC 6455, in as much detail as Wetty needs.
 
-    Text frames only, no extensions, no continuation frames on the way out.
-    Incoming continuation and binary frames are handled because Socket.IO is
-    free to use them, even though Wetty in practice does not.
+    No extensions, and no continuation frames on the way out.
     """
 
-    def __init__(self, host, port, path, timeout):
+    def __init__(self, host, port, path, origin, timeout):
         self.deadline = time.monotonic() + timeout
         self.buffer = b""
         self.socket = socket.create_connection((host, port), timeout=timeout)
         self.socket.settimeout(timeout)
-        self._handshake(host, port, path)
+        self._handshake(host, port, path, origin)
 
-    def _handshake(self, host, port, path):
+    def _handshake(self, host, port, path, origin):
         key = base64.b64encode(secrets.token_bytes(16)).decode()
         request = (
             f"GET {path} HTTP/1.1\r\n"
             f"Host: {host}:{port}\r\n"
+            f"Origin: {origin}\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {key}\r\n"
@@ -95,9 +91,8 @@ class WebSocketClient:
         if "101" not in status:
             raise ProbeError(f"the server refused to upgrade to a WebSocket: {status}")
 
-    def send(self, payload):
-        data = payload.encode()
-        header = bytearray([0x81])  # FIN + text frame
+    def send(self, data):
+        header = bytearray([0x80 | OPCODE_BINARY])
         mask = secrets.token_bytes(4)
         length = len(data)
         if length < 126:
@@ -126,8 +121,9 @@ class WebSocketClient:
         return taken
 
     def receive(self):
-        """Returns the next text message, reassembling fragments as needed."""
+        """Returns the opcode and payload of the next message, reassembled."""
         message = b""
+        message_opcode = None
         while True:
             first, second = self._recv_exactly(2)
             final = bool(first & 0x80)
@@ -139,17 +135,18 @@ class WebSocketClient:
                 length = int.from_bytes(self._recv_exactly(8), "big")
             payload = self._recv_exactly(length) if length else b""
 
-            if opcode == 0x8:
+            if opcode == OPCODE_CLOSE:
                 raise ProbeError("the server closed the WebSocket")
-            if opcode == 0x9:  # ping; a pong is required to stay connected
-                self.socket.sendall(bytes([0x8A, 0x80]) + secrets.token_bytes(4))
+            if opcode == OPCODE_PING:  # a pong is required to stay connected
+                self.socket.sendall(bytes([0x80 | OPCODE_PONG, 0x80]) + secrets.token_bytes(4))
                 continue
-            if opcode == 0xA:  # pong
+            if opcode == OPCODE_PONG:
                 continue
 
+            message_opcode = message_opcode or opcode
             message += payload
             if final:
-                return message.decode(errors="replace")
+                return message_opcode, message
 
     def close(self):
         try:
@@ -159,42 +156,25 @@ class WebSocketClient:
 
 
 class WettyTerminal:
-    """A Socket.IO connection to Wetty, exposing it as a terminal."""
+    """A WebSocket connection to Wetty, exposing it as a terminal.
 
-    def __init__(self, url, timeout):
+    Binary messages carry what the terminal prints and what is typed into it.
+    Text messages carry Wetty's own JSON control messages.
+    """
+
+    def __init__(self, url, origin, timeout):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme != "http":
             raise ProbeError(f"only http:// URLs are supported, got {url!r}")
         base = parsed.path.rstrip("/")
         self.transcript = ""
         self.client = WebSocketClient(
-            parsed.hostname,
-            parsed.port or 80,
-            f"{base}/socket.io/?EIO=4&transport=websocket",
-            timeout,
+            parsed.hostname, parsed.port or 80, f"{base}/ws", origin, timeout
         )
-        self._connect()
-
-    def _connect(self):
-        opening = self.client.receive()
-        if not opening.startswith(ENGINEIO_OPEN):
-            raise ProbeError(f"expected an Engine.IO open packet, got {opening[:120]!r}")
-
-        self.client.send(ENGINEIO_MESSAGE + SOCKETIO_CONNECT)
-        while True:
-            packet = self.client.receive()
-            if packet.startswith(ENGINEIO_PING):
-                self.client.send(ENGINEIO_PONG)
-                continue
-            if packet.startswith(ENGINEIO_MESSAGE + SOCKETIO_CONNECT_ERROR):
-                raise ProbeError(f"Wetty refused the Socket.IO connection: {packet}")
-            if packet.startswith(ENGINEIO_MESSAGE + SOCKETIO_CONNECT):
-                return
-            raise ProbeError(f"unexpected packet while connecting: {packet[:120]!r}")
 
     def type(self, text):
         """Sends keystrokes, as the browser does when a key is pressed."""
-        self.client.send(ENGINEIO_MESSAGE + SOCKETIO_EVENT + json.dumps(["input", text]))
+        self.client.send(text.encode())
 
     def wait_for(self, pattern, description):
         """Reads terminal output until it matches, or gives up.
@@ -208,30 +188,13 @@ class WettyTerminal:
             if expression.search(self.transcript):
                 return self.transcript
 
-            packet = self.client.receive()
-            if packet.startswith(ENGINEIO_PING):
-                self.client.send(ENGINEIO_PONG)
-                continue
-            if not packet.startswith(ENGINEIO_MESSAGE + SOCKETIO_EVENT):
-                continue
-
-            try:
-                event = json.loads(packet[2:])
-            except ValueError:
-                continue
-            if not isinstance(event, list) or not event:
-                continue
-
-            name = event[0]
-            if name == "data" and len(event) > 1:
-                self.transcript += ANSI_ESCAPES.sub("", str(event[1]))
-            elif name == "logout":
+            opcode, message = self.client.receive()
+            if opcode == OPCODE_BINARY:
+                self.transcript += ANSI_ESCAPES.sub("", message.decode(errors="replace"))
+            elif opcode == OPCODE_TEXT and json.loads(message).get("type") == "logout":
                 if expression.search(self.transcript):
                     return self.transcript
-                raise ProbeError(
-                    f"the terminal ended before {description}; "
-                    f"transcript: {self.transcript!r}"
-                )
+                raise ProbeError(f"the terminal ended before {description}")
 
     def close(self):
         self.client.close()
@@ -240,6 +203,7 @@ class WettyTerminal:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", required=True, help="where Wetty serves its page")
+    parser.add_argument("--origin", required=True, help="the browser origin to present to Wetty")
     parser.add_argument("--password", required=True, help="the SSH password to log in with")
     parser.add_argument("--user", default="", help="typed at Wetty's own login prompt, when it asks")
     parser.add_argument("--command", required=True, help="the command to run in the terminal")
@@ -249,24 +213,22 @@ def main():
 
     terminal = None
     try:
-        terminal = WettyTerminal(arguments.url, arguments.timeout)
+        terminal = WettyTerminal(arguments.url, arguments.origin, arguments.timeout)
 
         # Wetty asks for the username itself when SSHUSER was not configured;
         # with SSHUSER set it goes straight to the SSH daemon's password
-        # prompt. Both are the same terminal, so which one appeared is only
-        # visible in what it printed.
+        # prompt. Without an SSH host it offers the container's own `login:`
+        # prompt instead. All are the same terminal, so which one appeared is
+        # only visible in what it printed.
         terminal.wait_for(
-            r"(?i)enter your username|password:", "Wetty asked for credentials"
+            r"(?i)enter your username|login:|password:", "Wetty asked for credentials"
         )
         if not re.search(r"(?i)password:", terminal.transcript):
             if not arguments.user:
-                raise ProbeError(
-                    "Wetty asked for a username but --user was not given; "
-                    f"transcript: {terminal.transcript!r}"
-                )
+                raise ProbeError("Wetty asked for a username but --user was not given")
             terminal.type(arguments.user + "\r")
 
-        terminal.wait_for(r"(?i)password:", "the SSH daemon asked for a password")
+        terminal.wait_for(r"(?i)password:", "a password was asked for")
         terminal.type(arguments.password + "\r")
 
         # The terminal echoes back what is typed into it, so the command line
@@ -285,18 +247,13 @@ def main():
             re.escape(end) + r":\d+", "the command finished"
         )
 
-        sys.stderr.write(f"--- terminal transcript ---\n{transcript}\n---\n")
-
         outcome = re.search(
             re.escape(run) + r"(.*?)" + re.escape(end) + r":(\d+)",
             transcript,
             re.DOTALL,
         )
         if outcome is None:
-            raise ProbeError(
-                "the command's output was not delimited as expected; "
-                f"transcript: {transcript!r}"
-            )
+            raise ProbeError("the command's output was not delimited as expected")
         output, exit_code = outcome.group(1), outcome.group(2)
 
         if exit_code != "0":
@@ -313,6 +270,7 @@ def main():
         return 1
     finally:
         if terminal is not None:
+            sys.stderr.write(f"--- terminal transcript ---\n{terminal.transcript}\n---\n")
             terminal.close()
 
     sys.stdout.write(
