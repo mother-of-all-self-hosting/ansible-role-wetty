@@ -79,11 +79,21 @@ By default Wetty is configured to connect to the port 22 of the SSH server. If y
 wetty_environment_variables_ssh_port: 222
 ```
 
+### Configuring allowed origins (optional)
+
+Wetty opens a terminal only for browsers which reach it at an allowed origin. By default this role allows `https://` followed by the hostname. If the instance is served at another port or at several hostnames, add the following configuration to your `vars.yml` file:
+
+```yaml
+wetty_environment_variables_allowed_origins: "https://example.com:8443,https://wetty.example.com"
+```
+
+If it is served over plain HTTP, set `wetty_scheme` to `http`.
+
 ### Configuring HTTP Basic authentication
 
 Wetty is, by construction, a web page that opens a shell. Since there does not exist an authentication system on the web interface, this role is configured to enable the HTTP Basic authentication on Traefik by default, considering the nature of the service. Refer to [this page](https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/basicauth/) on the Traefik's documentation for details.
 
-You can use `htpasswd` to generate the user and password pair, which needs to be set to `mailcatcher_container_labels_traefik_middleware_basic_auth_users`.
+You can use `htpasswd` to generate the user and password pair, which needs to be set to `wetty_container_labels_traefik_middleware_basic_auth_users`.
 
 If another authentication service is used or authentication is not required at all, you can disable it by adding the following configuration to your `vars.yml` file:
 
@@ -129,7 +139,6 @@ There are several properties of Wetty itself which are worth knowing about. None
 - **`fail2ban` and similar tools will not help much.** Every attempt reaches `sshd` from Wetty's container address, not from the visitor's, so a ban either does nothing useful or takes Wetty itself offline for everybody.
 - **The SSH host key is not verified.** Wetty connects with `StrictHostKeyChecking=no` and `UserKnownHostsFile=/dev/null`, so it trusts whatever host key it is offered, every time. On a link that leaves your own machine or network, that connection can be intercepted without the terminal noticing.
 - **A `remote-user` request header selects the SSH username.** Wetty trusts that header if it is present, so make sure nothing in front of it lets a visitor set it — reverse proxies normally set such headers, they do not usually strip them on the way in.
-- **Credentials can travel in the URL.** Wetty serves an `ssh/<username>` route under its path prefix and accepts a `pass` query parameter as the SSH password, so `https://example.com/wetty/ssh/root?pass=…` is a complete login in a single link, with nothing typed. That is convenient, and it is also a password written into browser history, into `Referer` headers, and into every access log along the way. Prefer typing credentials into the terminal.
 - **Prometheus metrics are served without authentication**, at `metrics` under the configured path prefix (`https://example.com/wetty/metrics` for the configuration above, or `https://example.com/metrics` when `wetty_path_prefix` is `/`).
 
 ## Troubleshooting
