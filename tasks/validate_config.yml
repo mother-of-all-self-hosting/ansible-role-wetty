@@ -33,8 +33,12 @@
 - name: Fail if Wetty architecture is not supported
   ansible.builtin.fail:
     msg: >-
-      Your configuration specifies a CPU architecture (`{{ wetty_architecture }}`) which is not currently supported.
-  when: "wetty_architecture not in ['amd64', 'arm32', 'arm64']"
+      Your configuration specifies a CPU architecture (`{{ wetty_architecture }}`) which is not currently supported
+      {{- ' for self-building. Set `wetty_container_image_self_build: false` to use the official image instead' if wetty_architecture == 'arm32' else '' }}.
+  when: >-
+    wetty_architecture not in (
+      ['amd64', 'arm64'] + ([] if wetty_container_image_self_build | bool else ['arm32'])
+    )
 
 - name: Run if Traefik is enabled
   when: wetty_container_labels_traefik_enabled | bool
