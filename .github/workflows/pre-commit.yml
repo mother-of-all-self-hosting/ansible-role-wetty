@@ -39,7 +39,7 @@ jobs:
         run: pacman -Syu --noconfirm --needed git just mise python libatomic
 
       - name: Checkout code
-        uses: actions/checkout@v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Restore prek cache
         uses: actions/cache@v6.1.0
